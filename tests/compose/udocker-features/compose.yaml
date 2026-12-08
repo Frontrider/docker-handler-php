@@ -1,0 +1,85 @@
+services:
+  basic:
+    image: busybox:latest
+    volumes:
+      - ./out:/out
+    environment:
+      GREETING: hello
+    command:
+      - sh
+      - -c
+      - "echo \"$$GREETING\" > /out/basic"
+
+  env_file:
+    image: busybox:latest
+    volumes:
+      - ./out:/out
+    env_file:
+      - ./feature.env
+    command:
+      - sh
+      - -c
+      - "echo \"$$FROM_FILE\" > /out/env_file"
+
+  secret:
+    image: busybox:latest
+    volumes:
+      - ./out:/out
+    secrets:
+      - test_secret
+    command:
+      - sh
+      - -c
+      - "cat /run/secrets/test_secret > /out/secret"
+
+  config:
+    image: busybox:latest
+    volumes:
+      - ./out:/out
+    configs:
+      - source: test_config
+        target: /app.conf
+    command:
+      - sh
+      - -c
+      - "cat /app.conf > /out/config"
+
+  named:
+    image: busybox:latest
+    volumes:
+      - feat_data:/data
+    command:
+      - sh
+      - -c
+      - "echo named-ok > /data/named"
+
+  depends_first:
+    image: busybox:latest
+    volumes:
+      - ./out:/out
+    command:
+      - sh
+      - -c
+      - "echo first >> /out/depends"
+
+  depends_second:
+    image: busybox:latest
+    volumes:
+      - ./out:/out
+    depends_on:
+      - depends_first
+    command:
+      - sh
+      - -c
+      - "sleep 1; echo second >> /out/depends"
+
+volumes:
+  feat_data: {}
+
+secrets:
+  test_secret:
+    file: ./secret.txt
+
+configs:
+  test_config:
+    file: ./app.conf

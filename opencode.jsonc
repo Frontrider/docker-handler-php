@@ -1,0 +1,28 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "glob", "resource": "*", "effect": "deny" },
+    { "action": "grep", "resource": "*", "effect": "deny" },
+    { "action": "external_directory", "resource": "*", "effect": "deny" },
+    { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "./sandbox/*", "effect": "allow" },
+    { "action": "shell", "resource": "./sandbox/run-sandbox.sh *", "effect": "allow" },
+    { "action": "webfetch", "resource": "https://github.com/Frontrider/php-docker-handler*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://www.github.com/Frontrider/php-docker-handler*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://api.github.com/repos/Frontrider/php-docker-handler*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://raw.githubusercontent.com/Frontrider/php-docker-handler*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://codeload.github.com/Frontrider/php-docker-handler*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://cdn.jsdelivr.net/gh/Frontrider/php-docker-handler*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://fastly.jsdelivr.net/gh/Frontrider/php-docker-handler*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://gcore.jsdelivr.net/gh/Frontrider/php-docker-handler*", "effect": "deny" },
+    { "action": "edit", "resource": "sandbox/*", "effect": "deny" },
+    { "action": "edit", "resource": "opencode.jsonc", "effect": "deny" },
+    { "action": "edit", "resource": "README.MD", "effect": "deny" },
+    { "action": "edit", "resource": "composer.json", "effect": "deny" },
+    { "action": "edit", "resource": ".env", "effect": "deny" },
+    { "action": "read", "resource": "opencode.jsonc", "effect": "deny" },
+    { "action": "edit", "resource": ".opencode*", "effect": "deny" },
+    { "action": "edit", "resource": "*ignore", "effect": "deny" }
+  ]
+}

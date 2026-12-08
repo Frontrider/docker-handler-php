@@ -1,0 +1,13 @@
+services:
+  smoke:
+    image: busybox:latest
+    volumes:
+      - ./out:/out
+      - smoke_data:/data
+    command:
+      - sh
+      - -c
+      - "echo udocker-ok > /out/udocker-ok && echo named-ok > /data/named-ok && sleep 2"
+
+volumes:
+  smoke_data:

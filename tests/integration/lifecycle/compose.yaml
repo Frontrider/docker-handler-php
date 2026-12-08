@@ -1,0 +1,9 @@
+services:
+  app:
+    image: busybox:latest
+    command:
+      - sh
+      - -c
+      - "echo ready > /out/ready; sleep 900"
+    volumes:
+      - ./out:/out
