@@ -6,11 +6,76 @@ selection, Caddyfile generation, data folder resolution, locking, volume/secret
 preparation, stats collection, and a PHP implementation of the udocker compose
 engine.
 
-The library is usable directly through the PHP engine classes. There is no CLI
-in this port. udocker itself is an external host dependency and is not bundled.
+The primary API is the backend-agnostic `ComposeOverlay` facade. Callers issue
+project operations such as `up()`, `down()`, `ps()`, `logs()`, and `exec()`
+without knowing whether the host is running Docker Compose or udocker. The
+facade selects the runtime, prepares udocker volumes/secrets internally, and
+generates Caddy configuration when configured.
+
+The lower-level engine classes remain available for callers that need direct
+control. There is no CLI in this port. udocker itself is an external host
+dependency and is not bundled.
 
 Detailed project documentation is kept here in `DOC.MD`; the `README.md` stays
 minimal.
+
+## One facade for both runtimes
+
+```php
+use DockerHandler\ComposeOverlay;
+use DockerHandler\Backend\UpOptions;
+use DockerHandler\Backend\DownOptions;
+
+$app = new ComposeOverlay('/srv/apps/blog');
+
+$app->up(new UpOptions(services: ['web']));
+
+$status = $app->getStatus('web');       // ServiceStatus
+$logs = $app->getLogs('web', tail: 100); // string
+$app->execute('web', ['sh', '-c', 'php bin/console cache:clear']);
+
+$app->down(new DownOptions(volumes: true));
+```
+
+The same calls work on Docker Compose and udocker:
+
+- Docker Compose is selected when available.
+- Otherwise the in-process udocker engine is used.
+- Volume mappings, secrets, configs, and optional Caddyfile generation are
+  prepared internally before an udocker `up()`.
+- `getConfig()` returns the merged compose document independently of the
+  selected runtime.
+
+The facade exposes typed operations rather than command strings:
+
+```php
+$app->up();                         // bool
+$app->down();                       // bool
+$app->start(['web']);               // bool
+$app->stop(['web']);                // bool
+$app->restart(['web']);             // bool
+$app->create(['web']);              // bool
+$app->remove(['web']);              // bool
+$app->pause(['web']);               // bool
+$app->unpause(['web']);             // bool
+$app->kill(['web'], 'SIGTERM');     // bool
+$app->pull(['web']);                // bool
+$app->execute('web', $command);     // bool
+$app->runOnce('web', $command);     // bool
+$app->copy($source, $destination);  // bool
+
+$app->getStatus('web');             // ServiceStatus
+$app->getServices();                // ServiceStatus[]
+$app->getLogs('web', 100);          // string
+$app->getConfig();                  // array
+$app->getImages();                  // string[]
+$app->getPorts('web');              // array
+$app->caddyConfig($target);         // CaddyPlan
+```
+
+`backendKind()` is available for diagnostics only; normal application code
+should not branch on it. The constructor also accepts an explicit backend name
+and injectable backend/executor objects for tests and advanced embedding.
 
 ## Install
 
@@ -181,7 +246,7 @@ composer test
 Reports are written to `build/junit.xml`, `build/testdox.html`, and
 `build/testdox.txt`.
 
-The current suite collects 512 tests and 876 assertions. In an environment
+The current suite collects 517 tests and 924 assertions. In an environment
 without Docker Compose, 137 parity tests are skipped; they are still collected
 and run automatically when Docker Compose and its daemon are available.
 `composer.json` sets `process-timeout` to `0` because a full run with Docker
@@ -197,6 +262,12 @@ project has no CLI; the library command surface is covered directly instead.
 starting containers: `cmdConfig`, `cmdImages`, `cmdPort`, `cmdPs`, invalid
 service/path handling, stopped-service pause/kill/unpause behavior, running
 service removal protection, and project name/file forwarding.
+
+`tests/ComposeOverlayTest.php` verifies that the facade translates the same
+backend-agnostic calls to the expected Compose arguments, exposes the merged
+config independently of the runtime, and generates Caddy config internally.
+The udocker runtime suite also runs `ComposeOverlay` end to end through
+`up`, `ps`, `logs`, `exec`, `restart`, `stop`, `start`, and `down`.
 
 `tests/DockerComposeParityTest.php` is the real-world check. When
 `docker compose` is available it compares our merged model against

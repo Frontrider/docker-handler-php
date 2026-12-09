@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DockerHandler\Tests;
 
 use DockerHandler\Caddy\Caddy;
+use DockerHandler\ComposeOverlay;
 use DockerHandler\Engine\StateManager;
 use DockerHandler\Engine\UdockerCompose;
 use DockerHandler\Exception\DependencyConditionError;
@@ -327,6 +328,41 @@ final class RuntimeScenariosTest extends TestCase
                 Caddy::prepareCaddyConfig($resolved, $project . '/Caddyfile');
             }
         );
+    }
+
+    #[TestDox('udocker runtime: ComposeOverlay facade hides the backend')]
+    public function testComposeOverlayFacade(): void
+    {
+        $this->withFixture('lifecycle', function (int $up, string $project, string $data): void {
+            self::assertSame(0, $up);
+            $overlay = new ComposeOverlay(
+                projectDirectory: $project,
+                backend: 'udocker',
+                dataDir: $data
+            );
+            self::assertSame('udocker-compose', $overlay->backendKind());
+
+            self::assertTrue($overlay->up());
+            $this->waitContent($project . '/out/ready', "ready\n");
+            self::assertTrue($overlay->getStatus('app')->isRunning());
+            self::assertStringContainsString('app', $overlay->getLogs('app', 5));
+
+            self::assertTrue($overlay->execute('app', ['sh', '-c', 'echo facade > /out/facade']));
+            $this->waitContent($project . '/out/facade', "facade\n");
+
+            self::assertTrue($overlay->restart(['app']));
+            $this->waitContent($project . '/out/ready', "ready\n");
+            self::assertTrue($overlay->stop(['app']));
+            self::assertTrue($overlay->start(['app'], true));
+            $this->waitContent($project . '/out/ready', "ready\n");
+            self::assertTrue($overlay->down());
+
+            $container = ProjectResolver::normalizeProjectName(basename($project)) . '_app';
+            self::assertNotSame(
+                0,
+                Process::run(['udocker', 'inspect', $container], null, null, true, 30.0)->exitCode
+            );
+        }, [], null, ['compose.yaml'], null, false);
     }
 
     #[TestDox('udocker runtime: container lifecycle commands')]

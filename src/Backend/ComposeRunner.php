@@ -8,6 +8,7 @@ use DockerHandler\Engine\UdockerCompose;
 use DockerHandler\Exception\BackendError;
 use DockerHandler\Project\Project;
 use DockerHandler\Util\Process;
+use DockerHandler\Util\ProcessResult;
 use DockerHandler\Util\Shell;
 
 final class ComposeRunner
@@ -79,6 +80,41 @@ final class ComposeRunner
         }
 
         return $code < 0 ? 128 - $code : $code;
+    }
+
+    /**
+     * Run a compose action and return its stdout/stderr without streaming it.
+     *
+     * @param list<string> $actionArgs
+     */
+    public function capture(array $actionArgs): ProcessResult
+    {
+        $argv = $this->build($actionArgs);
+        if ($this->dryRun) {
+            return new ProcessResult(0, Shell::join($argv) . "\n");
+        }
+        if ($this->verbose) {
+            $this->write($this->stderr, '+ ' . Shell::join($argv) . "\n");
+        }
+        if (is_callable($this->executor)) {
+            $result = ($this->executor)($argv, $this->project->directory);
+            return $result instanceof ProcessResult
+                ? $result
+                : new ProcessResult((int) $result);
+        }
+
+        try {
+            $result = Process::run($argv, $this->project->directory, null, true);
+        } catch (BackendError $error) {
+            throw $error;
+        } catch (\Throwable $error) {
+            throw new BackendError(
+                "failed to run '{$argv[0]}': {$error->getMessage()}",
+                0,
+                $error
+            );
+        }
+        return $result;
     }
 
     /**
