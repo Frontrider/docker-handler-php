@@ -21,6 +21,7 @@ final class ComposeRunner
 
     /**
      * @param null|callable(list<string>, string): int $executor
+     * @param array<string, string>|null $environment
      */
     public function __construct(
         private readonly ComposeBackend $backend,
@@ -30,6 +31,7 @@ final class ComposeRunner
         mixed $stdout = null,
         mixed $stderr = null,
         private readonly mixed $executor = null,
+        private readonly ?array $environment = null,
     ) {
         $this->stdout = is_resource($stdout) ? $stdout : STDOUT;
         $this->stderr = is_resource($stderr) ? $stderr : STDERR;
@@ -104,7 +106,7 @@ final class ComposeRunner
         }
 
         try {
-            $result = Process::run($argv, $this->project->directory, null, true);
+            $result = Process::run($argv, $this->project->directory, $this->processEnvironment(), true);
         } catch (BackendError $error) {
             throw $error;
         } catch (\Throwable $error) {
@@ -200,8 +202,21 @@ final class ComposeRunner
         if (is_callable($this->executor)) {
             return ($this->executor)($argv, $this->project->directory);
         }
-        $result = Process::run($argv, $this->project->directory);
+        $result = Process::run($argv, $this->project->directory, $this->processEnvironment());
         return $result->exitCode;
+    }
+
+    /**
+     * @return array<string, string>|null
+     */
+    private function processEnvironment(): ?array
+    {
+        if ($this->environment === null || $this->environment === []) {
+            return null;
+        }
+        $current = getenv();
+        $current = is_array($current) ? $current : [];
+        return array_map('strval', array_merge($current, $this->environment));
     }
 
     /**

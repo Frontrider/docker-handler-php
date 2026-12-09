@@ -37,6 +37,9 @@ final class ComposeOverlay
     /** @var list<string> */
     private array $profiles;
 
+    /** @var array<string, string> */
+    private array $environment;
+
     private ?ComposeRunner $runner = null;
     private ?UdockerCompose $engine = null;
     private ?CaddyPlan $caddyPlan = null;
@@ -56,15 +59,19 @@ final class ComposeOverlay
         ?ComposeBackend $composeBackend = null,
         private readonly mixed $executor = null,
         ?UdockerCompose $engine = null,
+        ?array $environment = null,
     ) {
-        $this->project = ProjectResolver::resolveProject(
+        $this->environment = array_map('strval', $environment ?? []);
+        $this->project = $this->withEnvironment(fn (): Project => ProjectResolver::resolveProject(
             $projectDirectory ?? Paths::cwd(),
             $composeFile,
             null,
             $projectName,
             $envFile
+        ));
+        $this->composeBackend = $composeBackend ?? $this->withEnvironment(
+            fn (): ComposeBackend => BackendResolver::resolveBackend($backend)
         );
-        $this->composeBackend = $composeBackend ?? BackendResolver::resolveBackend($backend);
         $this->dataDir = DataDirectory::resolveDataDir($dataDir);
         $this->profiles = $profiles ?? [];
         $this->engine = $engine;
@@ -317,7 +324,9 @@ final class ComposeOverlay
      */
     public function getConfig(): array
     {
-        return ProjectResolver::loadComposeDocument($this->project);
+        return $this->withEnvironment(
+            fn (): array => ProjectResolver::loadComposeDocument($this->project)
+        );
     }
 
     /**
@@ -355,7 +364,9 @@ final class ComposeOverlay
         if ($target === null) {
             throw new \InvalidArgumentException('No Caddyfile target was configured');
         }
-        return $this->caddyPlan = Caddy::prepareCaddyConfig($this->project, $target);
+        return $this->caddyPlan = $this->withEnvironment(
+            fn (): CaddyPlan => Caddy::prepareCaddyConfig($this->project, $target)
+        );
     }
 
     private function isUdocker(): bool
@@ -484,15 +495,17 @@ final class ComposeOverlay
      */
     private function prepare(): void
     {
-        if ($this->caddyFile !== null) {
-            $this->caddyConfig($this->caddyFile);
-        }
-        if (!$this->isUdocker()) {
-            return;
-        }
+        $this->withEnvironment(function (): void {
+            if ($this->caddyFile !== null) {
+                $this->caddyConfig($this->caddyFile);
+            }
+            if (!$this->isUdocker()) {
+                return;
+            }
 
-        VolumeManager::prepareVolumeLinks($this->project, $this->dataDir);
-        SecretManager::prepareSecretFiles($this->project, $this->dataDir);
+            VolumeManager::prepareVolumeLinks($this->project, $this->dataDir);
+            SecretManager::prepareSecretFiles($this->project, $this->dataDir);
+        });
     }
 
     private function runner(): ComposeRunner
@@ -500,18 +513,47 @@ final class ComposeOverlay
         return $this->runner ??= new ComposeRunner(
             $this->composeBackend,
             $this->project,
-            executor: $this->executor
+            executor: $this->executor,
+            environment: $this->environment,
         );
+    }
+
+    /**
+     * Run compose-model reads and udocker calls with the facade's environment.
+     */
+    private function withEnvironment(callable $callback): mixed
+    {
+        if ($this->environment === []) {
+            return $callback();
+        }
+
+        $previous = [];
+        foreach ($this->environment as $name => $value) {
+            $previous[$name] = getenv($name);
+            putenv("{$name}={$value}");
+        }
+
+        try {
+            return $callback();
+        } finally {
+            foreach ($previous as $name => $value) {
+                $value === false
+                    ? putenv($name)
+                    : putenv("{$name}={$value}");
+            }
+        }
     }
 
     private function engine(): UdockerCompose
     {
-        return $this->engine ??= new UdockerCompose(
-            $this->project->composeFiles(),
-            $this->project->projectName,
-            $this->profiles,
-            $this->project->envFile !== null ? [$this->project->envFile] : null,
-            $this->project->directory
+        return $this->engine ??= $this->withEnvironment(
+            fn (): UdockerCompose => new UdockerCompose(
+                $this->project->composeFiles(),
+                $this->project->projectName,
+                $this->profiles,
+                $this->project->envFile !== null ? [$this->project->envFile] : null,
+                $this->project->directory
+            )
         );
     }
 }

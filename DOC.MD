@@ -26,7 +26,13 @@ use DockerHandler\ComposeOverlay;
 use DockerHandler\Backend\UpOptions;
 use DockerHandler\Backend\DownOptions;
 
-$app = new ComposeOverlay('/srv/apps/blog');
+$app = new ComposeOverlay(
+    '/srv/apps/blog',
+    environment: [
+        'GREETING' => 'hello',
+        'COMPOSE_PROFILES' => 'extra',
+    ],
+);
 
 $app->up(new UpOptions(services: ['web']));
 
@@ -36,6 +42,10 @@ $app->execute('web', ['sh', '-c', 'php bin/console cache:clear']);
 
 $app->down(new DownOptions(volumes: true));
 ```
+
+Custom `environment` values are applied to compose interpolation, override
+values from `.env`, and are forwarded to Docker Compose commands. Existing
+`env_file`/`.env` handling remains unchanged.
 
 The same calls work on Docker Compose and udocker:
 
@@ -246,7 +256,7 @@ composer test
 Reports are written to `build/junit.xml`, `build/testdox.html`, and
 `build/testdox.txt`.
 
-The current suite collects 517 tests and 924 assertions. In an environment
+The current suite collects 518 tests and 925 assertions. In an environment
 without Docker Compose, 137 parity tests are skipped; they are still collected
 and run automatically when Docker Compose and its daemon are available.
 `composer.json` sets `process-timeout` to `0` because a full run with Docker

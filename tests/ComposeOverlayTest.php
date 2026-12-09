@@ -114,6 +114,30 @@ YAML);
         self::assertSame(['8080:80'], $overlay->getPorts('web'));
     }
 
+    public function testFacadeAppliesCustomEnvironmentToComposeInterpolation(): void
+    {
+        $directory = $this->tempDir();
+        $this->write($directory . '/compose.yaml', <<<'YAML'
+services:
+  web:
+    image: busybox
+    environment:
+      GREETING: ${GREETING}
+YAML);
+        $this->write($directory . '/.env', "GREETING=from-dotenv\n");
+        $overlay = new ComposeOverlay(
+            projectDirectory: $directory,
+            dataDir: $directory . '/data',
+            composeBackend: new ComposeBackend(['docker', 'compose'], 'docker'),
+            executor: static fn (): int => 0,
+            environment: ['GREETING' => 'from-custom'],
+        );
+
+        $config = $overlay->getConfig();
+
+        self::assertSame('from-custom', $config['services']['web']['environment']['GREETING']);
+    }
+
     public function testFacadeCanGenerateCaddyConfigInternally(): void
     {
         $directory = $this->tempDir();
