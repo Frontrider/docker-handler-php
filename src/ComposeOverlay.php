@@ -18,6 +18,10 @@ use DockerHandler\Project\Project;
 use DockerHandler\Project\ProjectResolver;
 use DockerHandler\Runtime\ServiceStatus;
 use DockerHandler\Secrets\SecretManager;
+use DockerHandler\Stats\ContainersReport;
+use DockerHandler\Stats\ContainerStats;
+use DockerHandler\Stats\MachineUsage;
+use DockerHandler\Stats\StatsCollector;
 use DockerHandler\Volumes\VolumeManager;
 use DockerHandler\Util\Paths;
 use DockerHandler\Util\ProcessResult;
@@ -320,6 +324,50 @@ final class ComposeOverlay
     }
 
     /**
+     * Follow service logs and invoke a callback for each line.
+     *
+     * @param callable(string, ?string): void $onLine Receives the line and service name when known.
+     * @param list<string>|null $services
+     * @param null|callable(): bool $shouldStop
+     */
+    public function followLogs(
+        callable $onLine,
+        ?array $services = null,
+        int $tail = 50,
+        ?callable $shouldStop = null
+    ): bool {
+        if ($this->isUdocker()) {
+            return $this->followUdockerLogs($onLine, $services, $tail, $shouldStop);
+        }
+
+        $buffer = '';
+        $code = $this->runner()->stream(
+            [
+                'logs',
+                '--no-color',
+                '--follow',
+                '--tail',
+                (string) $tail,
+                ...($services ?? []),
+            ],
+            static function (string $chunk, bool $stderr) use (&$buffer, $onLine): void {
+                $buffer .= $chunk;
+                while (($position = strpos($buffer, "\n")) !== false) {
+                    $line = substr($buffer, 0, $position);
+                    $buffer = substr($buffer, $position + 1);
+                    $onLine($line, null);
+                }
+            },
+            $shouldStop
+        );
+        if ($buffer !== '') {
+            $onLine($buffer, null);
+        }
+
+        return $code === 0;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function getConfig(): array
@@ -358,6 +406,44 @@ final class ComposeOverlay
         return is_array($ports) ? array_values($ports) : [];
     }
 
+    /**
+     * @param list<string> $services
+     */
+    public function getContainers(array $services = []): ContainersReport
+    {
+        return $this->withEnvironment(fn (): ContainersReport => StatsCollector::collectContainers(
+            $this->project,
+            $this->composeBackend,
+            $services
+        ));
+    }
+
+    /**
+     * Bulk stats for every selected container, fetched in one runtime call
+     * where the backend supports it.
+     *
+     * @param list<string> $services
+     * @return array<string, ContainerStats>
+     */
+    public function getStats(array $services = []): array
+    {
+        $report = $this->getContainers($services);
+        $containers = [];
+        foreach ($report->containers as $info) {
+            $containers[] = $info->container ?? $info->service;
+        }
+
+        return $this->withEnvironment(fn (): array => StatsCollector::collectContainerStatsBulk(
+            $containers,
+            $this->composeBackend
+        ));
+    }
+
+    public function getMachineUsage(): MachineUsage
+    {
+        return StatsCollector::collectMachineUsage();
+    }
+
     public function caddyConfig(?string $target = null): CaddyPlan
     {
         $target ??= $this->caddyFile;
@@ -380,6 +466,79 @@ final class ComposeOverlay
     private function serviceNames(): array
     {
         return array_keys($this->getConfig()['services'] ?? []);
+    }
+
+    /**
+     * @param callable(string, ?string): void $onLine
+     * @param list<string>|null $services
+     * @param null|callable(): bool $shouldStop
+     */
+    private function followUdockerLogs(
+        callable $onLine,
+        ?array $services,
+        int $tail,
+        ?callable $shouldStop
+    ): bool {
+        $names = $services ?? $this->serviceNames();
+        $engine = $this->engine();
+        $paths = [];
+        $offsets = [];
+        $buffers = [];
+
+        foreach ($names as $service) {
+            $path = $engine->state->getLogPath($service);
+            $paths[$service] = $path;
+            $buffers[$service] = '';
+            $offsets[$service] = 0;
+            if (!is_file($path)) {
+                continue;
+            }
+            $lines = file($path, FILE_IGNORE_NEW_LINES) ?: [];
+            if ($tail > 0) {
+                foreach (array_slice($lines, -$tail) as $line) {
+                    $onLine($line, $service);
+                }
+            }
+            $offsets[$service] = (int) filesize($path);
+        }
+
+        while ($shouldStop === null || !$shouldStop()) {
+            foreach ($paths as $service => $path) {
+                clearstatcache(true, $path);
+                $size = @filesize($path);
+                if (!is_int($size)) {
+                    continue;
+                }
+                if ($size < $offsets[$service]) {
+                    $offsets[$service] = 0;
+                    $buffers[$service] = '';
+                }
+                if ($size === $offsets[$service]) {
+                    continue;
+                }
+
+                $handle = @fopen($path, 'rb');
+                if ($handle === false) {
+                    continue;
+                }
+                fseek($handle, $offsets[$service]);
+                $chunk = stream_get_contents($handle);
+                fclose($handle);
+                if (!is_string($chunk) || $chunk === '') {
+                    continue;
+                }
+                $offsets[$service] = $size;
+                $buffers[$service] .= $chunk;
+                while (($position = strpos($buffers[$service], "\n")) !== false) {
+                    $line = substr($buffers[$service], 0, $position);
+                    $buffers[$service] = substr($buffers[$service], $position + 1);
+                    $onLine($line, $service);
+                }
+            }
+            usleep(250_000);
+        }
+
+        return true;
     }
 
     private function runCompose(array $args): bool

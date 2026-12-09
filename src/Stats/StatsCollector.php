@@ -92,6 +92,66 @@ final class StatsCollector
     }
 
     /**
+     * Collect stats for several containers in one Docker call.
+     *
+     * @param list<string> $containers
+     * @param null|callable(string): ?string $which
+     * @param null|callable(list<string>, string): ?string $run
+     * @return array<string, ContainerStats>
+     */
+    public static function collectContainerStatsBulk(
+        array $containers,
+        ComposeBackend $backend,
+        mixed $which = null,
+        mixed $run = null
+    ): array {
+        $which ??= static fn (string $program): ?string => Executable::which($program);
+        $run ??= static fn (array $argv, string $directory): ?string => self::defaultRun($argv, $directory);
+
+        $stats = [];
+        foreach ($containers as $container) {
+            $stats[$container] = new ContainerStats($container);
+        }
+        if ($containers === []
+            || !in_array($backend->kind, ['docker', 'docker-compose'], true)
+            || $which('docker') === null) {
+            return $stats;
+        }
+
+        $output = $run([
+            'docker',
+            'stats',
+            '--no-stream',
+            '--format',
+            '{{json .}}',
+            ...$containers,
+        ], \DockerHandler\Util\Paths::cwd());
+
+        foreach (preg_split('/\R/', (string) $output) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            $values = json_decode($line, true);
+            if (!is_array($values)) {
+                continue;
+            }
+            $name = (string) ($values['Name'] ?? $values['Container'] ?? '');
+            if ($name === '' || !array_key_exists($name, $stats)) {
+                continue;
+            }
+            $stats[$name] = new ContainerStats(
+                container: $name,
+                cpu: self::value($values['CPUPerc'] ?? null),
+                memory: self::value($values['MemUsage'] ?? null),
+                memoryPercent: self::value($values['MemPerc'] ?? null),
+            );
+        }
+
+        return $stats;
+    }
+
+    /**
      * @param null|callable(): ?float $cpuReader
      * @param null|callable(): array{0: ?int, 1: ?int, 2: ?float} $memoryReader
      */

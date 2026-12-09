@@ -8,6 +8,7 @@ use DockerHandler\Backend\ComposeBackend;
 use DockerHandler\Backend\DownOptions;
 use DockerHandler\Backend\UpOptions;
 use DockerHandler\ComposeOverlay;
+use DockerHandler\Engine\UdockerCompose;
 
 final class ComposeOverlayTest extends TestCase
 {
@@ -136,6 +137,65 @@ YAML);
         $config = $overlay->getConfig();
 
         self::assertSame('from-custom', $config['services']['web']['environment']['GREETING']);
+    }
+
+    public function testFacadeReturnsBulkContainerStatsAndMachineUsage(): void
+    {
+        $directory = $this->tempDir();
+        $this->write($directory . '/compose.yaml', <<<'YAML'
+services:
+  web:
+    image: busybox
+  db:
+    image: redis
+YAML);
+        $overlay = new ComposeOverlay(
+            projectDirectory: $directory,
+            dataDir: $directory . '/data',
+            composeBackend: new ComposeBackend([], 'udocker-compose'),
+        );
+
+        $containers = $overlay->getContainers();
+        $stats = $overlay->getStats();
+
+        self::assertSame(['web', 'db'], array_map(
+            static fn ($info): string => $info->service,
+            $containers->containers
+        ));
+        self::assertSame(['web', 'db'], array_keys($stats));
+        self::assertSame('web', $stats['web']->container);
+        self::assertNull($stats['web']->cpu);
+        self::assertInstanceOf(\DockerHandler\Stats\MachineUsage::class, $overlay->getMachineUsage());
+    }
+
+    public function testFacadeFollowsUdockerLogLines(): void
+    {
+        $directory = $this->tempDir();
+        $compose = $this->write($directory . '/compose.yaml', "services:\n  web:\n    image: busybox\n");
+        $engine = new UdockerCompose([$compose], null, null, null, $directory);
+        $overlay = new ComposeOverlay(
+            projectDirectory: $directory,
+            dataDir: $directory . '/data',
+            composeBackend: new ComposeBackend([], 'udocker-compose'),
+            engine: $engine,
+        );
+
+        $log = $engine->state->getLogPath('web');
+        $this->write($log, "old\nnew\n");
+        $lines = [];
+        $ok = $overlay->followLogs(
+            static function (string $line, ?string $service) use (&$lines): void {
+                $lines[] = [$service, $line];
+            },
+            ['web'],
+            2,
+            static function () use (&$lines): bool {
+                return count($lines) >= 2;
+            }
+        );
+
+        self::assertTrue($ok);
+        self::assertSame([['web', 'old'], ['web', 'new']], $lines);
     }
 
     public function testFacadeCanGenerateCaddyConfigInternally(): void

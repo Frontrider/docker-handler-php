@@ -80,8 +80,31 @@ $app->getLogs('web', 100);          // string
 $app->getConfig();                  // array
 $app->getImages();                  // string[]
 $app->getPorts('web');              // array
+$app->getContainers();              // ContainersReport
+$app->getStats();                   // ContainerStats[]
+$app->getMachineUsage();            // MachineUsage
 $app->caddyConfig($target);         // CaddyPlan
 ```
+
+`getStats()` collects stats for all selected containers in one bulk call where
+the runtime supports it, instead of requiring one call per container. The
+returned map is keyed by container name (or service name for udocker).
+
+`followLogs()` provides streaming logs without a CLI:
+
+```php
+$app->followLogs(
+    function (string $line, ?string $service): void {
+        echo $service !== null ? "{$service}: {$line}\n" : "{$line}\n";
+    },
+    ['web'],
+    tail: 50,
+    shouldStop: fn (): bool => $stopRequested,
+);
+```
+
+Docker Compose runs `logs --follow`; udocker follows the engine log files
+directly. `shouldStop` is checked between reads.
 
 `backendKind()` is available for diagnostics only; normal application code
 should not branch on it. The constructor also accepts an explicit backend name
@@ -256,7 +279,7 @@ composer test
 Reports are written to `build/junit.xml`, `build/testdox.html`, and
 `build/testdox.txt`.
 
-The current suite collects 518 tests and 925 assertions. In an environment
+The current suite collects 522 tests and 939 assertions. In an environment
 without Docker Compose, 137 parity tests are skipped; they are still collected
 and run automatically when Docker Compose and its daemon are available.
 `composer.json` sets `process-timeout` to `0` because a full run with Docker

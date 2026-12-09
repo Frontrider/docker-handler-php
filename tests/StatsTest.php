@@ -154,6 +154,47 @@ YAML);
         self::assertSame('1.21%', $report->memoryPercent);
     }
 
+    public function testBulkContainerStatsAreFetchedInOneDockerCall(): void
+    {
+        $backend = new ComposeBackend(['docker', 'compose'], 'docker');
+        $calls = [];
+        $report = StatsCollector::collectContainerStatsBulk(
+            ['blog-web-1', 'blog-db-1'],
+            $backend,
+            static fn (string $name): ?string => $name === 'docker' ? '/usr/bin/docker' : null,
+            static function (array $argv, string $directory) use (&$calls): string {
+                $calls[] = $argv;
+                return json_encode([
+                    'Name' => 'blog-web-1',
+                    'CPUPerc' => '0.42%',
+                    'MemUsage' => '12MiB / 1GiB',
+                    'MemPerc' => '1.21%',
+                ], JSON_THROW_ON_ERROR) . "\n" . json_encode([
+                    'Name' => 'blog-db-1',
+                    'CPUPerc' => '0.10%',
+                    'MemUsage' => '8MiB / 1GiB',
+                    'MemPerc' => '0.80%',
+                ], JSON_THROW_ON_ERROR) . "\n";
+            },
+        );
+
+        self::assertCount(1, $calls);
+        self::assertContains('blog-web-1', $calls[0]);
+        self::assertContains('blog-db-1', $calls[0]);
+        self::assertSame('0.42%', $report['blog-web-1']->cpu);
+        self::assertSame('0.10%', $report['blog-db-1']->cpu);
+    }
+
+    public function testBulkContainerStatsAreEmptyForUdocker(): void
+    {
+        $backend = new ComposeBackend(['udocker-compose'], 'udocker-compose');
+
+        $report = StatsCollector::collectContainerStatsBulk(['blog-web-1'], $backend);
+
+        self::assertSame('blog-web-1', $report['blog-web-1']->container);
+        self::assertNull($report['blog-web-1']->cpu);
+    }
+
     public function testContainerStatsAreEmptyForUdocker(): void
     {
         $backend = new ComposeBackend(['udocker-compose'], 'udocker-compose');

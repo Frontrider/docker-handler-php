@@ -120,6 +120,110 @@ final class ComposeRunner
     }
 
     /**
+     * Stream a compose action's output through a callback.
+     *
+     * @param list<string> $actionArgs
+     * @param callable(string, bool): void $onChunk Receives the chunk and whether it came from stderr.
+     * @param null|callable(): bool $shouldStop
+     */
+    public function stream(array $actionArgs, callable $onChunk, ?callable $shouldStop = null): int
+    {
+        $argv = $this->build($actionArgs);
+        if ($this->dryRun) {
+            $this->write($this->stdout, Shell::join($argv) . "\n");
+            return 0;
+        }
+        if ($this->verbose) {
+            $this->write($this->stderr, '+ ' . Shell::join($argv) . "\n");
+        }
+
+        $process = @proc_open(
+            $argv,
+            [
+                0 => ['file', '/dev/null', 'r'],
+                1 => ['pipe', 'w'],
+                2 => ['pipe', 'w'],
+            ],
+            $pipes,
+            $this->project->directory,
+            $this->processEnvironment()
+        );
+        if (!is_resource($process)) {
+            throw new BackendError("failed to run '{$argv[0]}'");
+        }
+
+        foreach ($pipes as $pipe) {
+            stream_set_blocking($pipe, false);
+        }
+
+        $terminated = false;
+        try {
+            while (true) {
+                if (!$terminated && $shouldStop !== null && $shouldStop()) {
+                    @proc_terminate($process);
+                    $terminated = true;
+                }
+
+                $read = [];
+                foreach ([1, 2] as $index) {
+                    if (isset($pipes[$index]) && !feof($pipes[$index])) {
+                        $read[] = $pipes[$index];
+                    }
+                }
+                if ($read === []) {
+                    $status = proc_get_status($process);
+                    if (!($status['running'] ?? false)) {
+                        break;
+                    }
+                    usleep(50_000);
+                    continue;
+                }
+
+                $write = null;
+                $except = null;
+                $ready = @stream_select($read, $write, $except, 0, 200_000);
+                if ($ready === false) {
+                    break;
+                }
+                foreach ($read as $pipe) {
+                    $chunk = fread($pipe, 65536);
+                    if ($chunk === false || $chunk === '') {
+                        continue;
+                    }
+                    $onChunk($chunk, $pipe === ($pipes[2] ?? null));
+                }
+
+                $status = proc_get_status($process);
+                if (!($status['running'] ?? false)) {
+                    foreach ([1, 2] as $index) {
+                        if (isset($pipes[$index]) && !feof($pipes[$index])) {
+                            $chunk = stream_get_contents($pipes[$index]);
+                            if (is_string($chunk) && $chunk !== '') {
+                                $onChunk($chunk, $index === 2);
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        } finally {
+            foreach ($pipes as $pipe) {
+                if (is_resource($pipe)) {
+                    fclose($pipe);
+                }
+            }
+            $status = proc_get_status($process);
+            $code = (int) ($status['exitcode'] ?? -1);
+            $closed = proc_close($process);
+            if ($code === -1) {
+                $code = $closed;
+            }
+        }
+
+        return $terminated ? 0 : $code;
+    }
+
+    /**
      * Execute the PHP udocker engine in-process.
      *
      * @param list<string> $actionArgs
